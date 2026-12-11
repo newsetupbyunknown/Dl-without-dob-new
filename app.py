@@ -2,11 +2,6 @@
 # DL2 API — Vercel-ready Flask app
 # Developer: Abhigyan
 # Har response me credit + developer mandatory hai.
-#
-# Endpoint: /api/dl?dlNo=XXXX     (GET)
-# Endpoint: POST /api/dl           body: {"dlNo": "XXXX"}
-# Dob optional/ignored — sirf DL number accept karta hai.
-# 2 attempts: pehla current Param1 se, doosra fresh Param1 se.
 
 import io
 import json
@@ -17,6 +12,11 @@ from flask import Flask, request, jsonify
 from Crypto.Cipher import AES
 from Crypto.Util.Padding import pad, unpad
 import requests
+
+# ─────────────────────────────────────────────────────────────────
+# FLASK APP  ← ye line missing thi
+# ─────────────────────────────────────────────────────────────────
+app = Flask(__name__)
 
 # ─────────────────────────────────────────────────────────────────
 # IDENTITY / CREDITS
@@ -49,8 +49,8 @@ MID = "8260656237"
 TMPFILES_UPLOAD = "https://tmpfiles.org/api/v1/upload"
 TMPFILES_EXPIRE = 86400
 
-PER_REQ_TIMEOUT = 10      # har HTTP call
-TOTAL_BUDGET = 25         # poore request ka max budget (Vercel safe)
+PER_REQ_TIMEOUT = 10
+TOTAL_BUDGET = 25
 
 SESSION_CODES = {"NR026", "NR090", "WRPR076", "WRPR098", "CTZN076", "CTZN098"}
 SESSION_PHRASES = ("session time out", "login again", "token has been expired")
@@ -117,7 +117,6 @@ def get_access_token():
 # CORE FETCH
 # ─────────────────────────────────────────────────────────────────
 def fetch_licence(dlno, access_token, param1):
-    """Returns (parsed_dict, error_msg)."""
     body = {
         "dlReq": {"dlno": dlno},
         "recordId": RECORD_ID,
@@ -187,7 +186,7 @@ def is_success(obj):
 
 
 # ─────────────────────────────────────────────────────────────────
-# EXTRACTION (photo / signature)
+# EXTRACTION
 # ─────────────────────────────────────────────────────────────────
 def _b64_decode_loose(s):
     s = s.strip()
@@ -285,15 +284,9 @@ def upload_to_tmpfiles(image_bytes, filename):
 
 
 # ─────────────────────────────────────────────────────────────────
-# ORCHESTRATOR — 2 Attempts
+# ORCHESTRATOR — 2 attempts
 # ─────────────────────────────────────────────────────────────────
 def process_licence(dlno):
-    """
-    2 attempts:
-      Attempt 1: fresh Param1 + fresh token → fetch
-      Attempt 2: (agar fail) fresh Param1 + fresh token → fetch
-    Returns (record_dict_or_None, error_msg_or_None, attempt_count, trace)
-    """
     trace = []
     started = time.time()
 
@@ -330,7 +323,6 @@ def process_licence(dlno):
             trace.append({"attempt": attempt, "ok": True})
             return result, None, attempt, trace
 
-        # Not success — extract reason
         last_result = result
         sc = result.get("statusCode")
         sd = result.get("statusDesc") or result.get("message")
@@ -342,12 +334,10 @@ def process_licence(dlno):
         })
         last_err = sd or sc or "unknown error"
 
-        # Agar session error NAHI hai to retry ka fayda nahi (e.g. DL hi galat)
         if not is_session_error(result):
-            # could still retry once just in case, but cheap skip
             break
 
-        time.sleep(0.4)  # chhota sa gap
+        time.sleep(0.4)
 
     return last_result, last_err, len(trace), trace
 
@@ -393,7 +383,6 @@ def build_clean_data(rec, dlno_clean):
         "covers": covers,
     }
 
-    # Photo
     photo = extract_photo_bytes(rec)
     if photo:
         data["photo_size"] = len(photo)
@@ -403,7 +392,6 @@ def build_clean_data(rec, dlno_clean):
         else:
             data["photo_upload_error"] = "tmpfiles upload failed"
 
-    # Signature
     sig = extract_signature_bytes(rec)
     if sig:
         data["signature_size"] = len(sig)
@@ -417,7 +405,7 @@ def build_clean_data(rec, dlno_clean):
 
 
 # ─────────────────────────────────────────────────────────────────
-# FLASK ROUTES
+# ROUTES
 # ─────────────────────────────────────────────────────────────────
 @app.after_request
 def _cors(resp):
@@ -445,7 +433,6 @@ def api_dl():
     if request.method == "OPTIONS":
         return _wrap(True, message="preflight ok")
 
-    # Input
     if request.method == "GET":
         dlno = (request.args.get("dlNo") or request.args.get("dlno") or "").strip()
     else:
@@ -461,11 +448,9 @@ def api_dl():
         return _wrap(False, 400, error="dlNo too short",
                      hint="DL numbers are typically 15-16 chars")
 
-    # Fetch with retries
     result, err, attempts, trace = process_licence(dlno_clean)
 
     if result is None or not is_success(result):
-        # failure
         status_desc = None
         if isinstance(result, dict):
             status_desc = result.get("statusDesc") or result.get("message")
@@ -477,7 +462,6 @@ def api_dl():
             trace=trace,
         )
 
-    # success
     rec = result["dldetobj"][0]
     try:
         data = build_clean_data(rec, dlno_clean)
@@ -499,9 +483,11 @@ def api_dl():
 
 
 # ─────────────────────────────────────────────────────────────────
-# VERCEL ENTRY
+# VERCEL ENTRY (explicit, for safety)
 # ─────────────────────────────────────────────────────────────────
-# Vercel's @vercel/python builder looks for `app` — ye Flask app hai.
-# Local testing: python app.py
+# @vercel/python dhoondhta hai: app / application / handler
+# `app` Flask instance already defined above. Extra aliases for safety:
+application = app
+
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000, debug=False)
